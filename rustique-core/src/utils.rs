@@ -7,20 +7,21 @@ use crate::information_utils::{CellData, display_table};
 use crate::install_manager::{Install, Installed};
 use crate::rustique_errors::RustiqueError;
 use crate::traits::ref_ext::{PathRef, StrRef};
-use crate::version_management::parse_version;
-use async_zip::tokio::read::fs::ZipFileReader;
+use async_zip::base::read1::ZipOptions;
+use async_zip::base::read1::seek::ZipArchiveReader;
 use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 use comfy_table::Color;
 use comfy_table::presets::UTF8_HORIZONTAL_ONLY;
 use dirs::home_dir;
-use futures::{StreamExt, stream};
+use futures::{AsyncReadExt as _, StreamExt, stream};
 use owo_colors::OwoColorize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use semver::VersionReq;
 use serde_json::to_string_pretty;
 use tokio::fs::File;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 use tracing::{debug, error, info, warn};
 use crate::symlink_manager::SymlinkManager;
 use crate::sync_structs::{GameVersionSync, ModSyncInfo};
@@ -56,6 +57,34 @@ pub fn get_expanded_path(dir: impl PathRef) -> PathBuf {
     dir.to_path_buf()
 }
 
+/// A ZIP archive on disk, opened for reading.
+pub type ZipArchive = ZipArchiveReader<Compat<BufReader<File>>>;
+
+/// Opens the ZIP archive at `path` with async_zip's validations and limits for untrusted archives.
+pub async fn open_zip(path: impl PathRef) -> Result<ZipArchive, RustiqueError> {
+    let path = path.as_ref();
+    let file = File::open(path).await.map_err(|e| RustiqueError::IoError {
+        context: format!("Failed to open {}", path.display()),
+        source: e,
+    })?;
+
+    ZipArchiveReader::open_with_options(BufReader::new(file).compat(), ZipOptions::untrusted())
+        .await
+        .map_err(|e| RustiqueError::ZipError {
+            context: format!("Invalid zip file: {}", path.display()),
+            source: e,
+        })
+}
+
+/// Returns the index of the first entry whose name satisfies `matches`.
+/// An entry whose name is not valid UTF-8 never matches.
+pub fn find_zip_entry(archive: &ZipArchive, matches: impl Fn(&str) -> bool) -> Option<usize> {
+    archive
+        .cdrs()
+        .iter()
+        .position(|cdr| cdr.insecure_file_name.as_str().is_some_and(&matches))
+}
+
 pub async fn extract_zip_metadata<T>(
     entry: impl PathRef,
     inner_file: &str,
@@ -78,45 +107,30 @@ where
         )));
     }
 
-    let archive = ZipFileReader::new(entry)
+    let mut archive = open_zip(entry).await?;
+
+    // Locate the file we want
+    let entry_index = find_zip_entry(&archive, |name| name.eq_ignore_ascii_case(inner_file))
+        .ok_or_else(|| RustiqueError::SimpleError(format!(
+            "Failed to find {} in {:?}",
+            inner_file,
+            entry.file_name()
+        )))?;
+
+    let mut entry_reader = archive
+        .file(entry_index)
         .await
         .map_err(|e| RustiqueError::ZipError {
-            context: format!("Failed to open zip archive {:?}: {}", entry.file_name(), e),
+            context: format!("Failed to read {} in {:?}", inner_file, entry.file_name()),
             source: e,
         })?;
 
-    // Locate the file we want
-    let entry_index = archive
-        .file()
-        .entries()
-        .iter()
-        .position(|e| {
-            // a zip entry whose name isn't valid utf8 just isn't the file we're after
-            e.filename()
-                .as_str()
-                .unwrap_or_default()
-                .eq_ignore_ascii_case(inner_file)
-        })
-        .ok_or_else(|| RustiqueError::ZipError {
-            context: format!("Failed to find {} in {:?}", inner_file, entry.file_name()),
-            source: async_zip::error::ZipError::UnableToLocateEOCDR,
-        })?;
-
-    let mut entry_reader =
-        archive
-            .reader_with_entry(entry_index)
-            .await
-            .map_err(|e| RustiqueError::ZipError {
-                context: format!("Failed to read {} in {:?}", inner_file, entry.file_name()),
-                source: e,
-            })?;
-
-    // read the content of the file inner_file
+    // read the content of the file inner_file; the reader validates its CRC32 and size at EOF
     let mut mod_info_contents = String::new();
     entry_reader
-        .read_to_string_checked(&mut mod_info_contents)
+        .read_to_string(&mut mod_info_contents)
         .await
-        .map_err(|e| RustiqueError::ZipError {
+        .map_err(|e| RustiqueError::IoError {
             context: format!("Failed to read {} in {:?}", inner_file, entry.file_name()),
             source: e,
         })?;
@@ -203,15 +217,10 @@ pub async fn verify_zip_file(file_path: impl PathRef) -> Result<(), RustiqueErro
     // Open and verify the zip file integrity
     let file_path = file_path.as_ref();
 
-    let archive = ZipFileReader::new(file_path)
-        .await
-        .map_err(|e| RustiqueError::ZipError {
-            context: format!("Invalid zip file: {}", file_path.to_string_lossy()),
-            source: e,
-        })?;
+    let archive = open_zip(file_path).await?;
 
     // Check that the archive contains at least one file
-    if archive.file().entries().is_empty() {
+    if archive.cdrs().is_empty() {
         return Err(RustiqueError::SimpleError(format!(
             "Zip file is empty: {}",
             file_path.to_string_lossy()
@@ -242,8 +251,61 @@ pub async fn delete_file(file: impl PathRef) -> Result<(), RustiqueError> {
     }
 }
 
-// Replaces all instances of the newline and tab character from text, as well as excessive spaces.
-// This is a fix for https://github.com/Tekunogosu/Rustique/issues/3
+/// The name a cross filesystem copy lands under before it is renamed into place.
+fn staging_path(target: &Path) -> PathBuf {
+    let mut staged = target.as_os_str().to_os_string();
+    staged.push(".rustique-part");
+    PathBuf::from(staged)
+}
+
+/// Moves a file and falls back to a copy if the source and target are on two different filesystems.
+/// Rename (used by default) relinks an inode inside a single filesystem which fails if they are different.
+/// The fallback copies to a staging name beside the target and renames that into place, so an
+/// interrupted move leaves the source intact and never a half written file under the real name.
+pub async fn move_file(source: impl PathRef, target: impl PathRef) -> Result<(), RustiqueError> {
+    let source = source.as_ref();
+    let target = target.as_ref();
+
+    let cross_device = match tokio::fs::rename(source, target).await {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => e,
+        Err(e) => {
+            return Err(RustiqueError::IoError {
+                context: format!("Failed to move {} to {}", source.display(), target.display()),
+                source: e,
+            });
+        }
+    };
+
+    debug!(
+        "{} and {} are on different filesystems ({cross_device}), copying instead of renaming",
+        source.display(),
+        target.display()
+    );
+
+    let staged = staging_path(target);
+
+    if let Err(e) = tokio::fs::copy(source, &staged).await {
+        let _ = tokio::fs::remove_file(&staged).await;
+        return Err(RustiqueError::IoError {
+            context: format!("Failed to copy {} to {}", source.display(), target.display()),
+            source: e,
+        });
+    }
+
+    if let Err(e) = tokio::fs::rename(&staged, target).await {
+        let _ = tokio::fs::remove_file(&staged).await;
+        return Err(RustiqueError::IoError {
+            context: format!("Failed to put {} in place", target.display()),
+            source: e,
+        });
+    }
+
+    delete_file(source).await
+}
+
+/// Replaces all instances of the newline and tab character from text, as well as excessive spaces.
+/// This is a fix for https://github.com/Tekunogosu/Rustique/issues/3
 pub fn sanitize_string(string: &str) -> String {
     string
         .split_whitespace()
@@ -256,7 +318,7 @@ pub fn sanitize_string(string: &str) -> String {
         })
 }
 
-// Helper function to get just installed dependencies by passing empty vec and hashmap to the parts that filter out dependencies
+/// Helper function to get just installed dependencies by passing empty vec and hashmap to the parts that filter out dependencies
 /// game, creative and survival are the base game itself, not mods anyone can download.
 /// Every dependency walk has to skip them or we end up asking the api for mods that don't exist.
 pub fn is_base_game_dep(dep_id: &str) -> bool {

@@ -246,13 +246,31 @@ impl ApiClient {
     }
 
     pub async fn get_request(&self, mod_uri: &str) -> Result<Response, RustiqueError> {
-        self.agent.get(mod_uri)
-            .send()
-            .await
-            .map_err(|e| RustiqueError::ApiError {
-                context: format!("get_request: {mod_uri}"),
-                source: e,
-            })
+
+        let mut res = self.agent.get(mod_uri).send().await.map_err(|e| RustiqueError::ApiError {
+            context: format!("get_request: {mod_uri}"),
+            source: e,
+        })?;
+
+        // reqwest silently stops following a redirect whose Location is not a valid URI
+        // (e.g. it contains a raw space) and returns the 3xx response itself. Resolve the
+        // Location against the response URL, which percent-encodes it, and follow it here.
+        //
+        // Thanks lordvetinari266 from discord for discovering this issue
+        if res.status().is_redirection() {
+            if let Some(loc) = res.headers().get(reqwest::header::LOCATION) {
+                let loc = String::from_utf8_lossy(loc.as_bytes());
+                let target = res.url().join(&loc).map_err(|e| RustiqueError::SimpleError(
+                    format!("get_request: invalid redirect location '{loc}' from {mod_uri}: {e}")
+                ))?;
+                res = self.agent.get(target.clone()).send().await.map_err(|e| RustiqueError::ApiError {
+                    context: format!("get_request redirect: {target}"),
+                    source: e,
+                })?;
+            }
+        }
+
+        Ok(res)
     }
     
     pub fn download_uri(

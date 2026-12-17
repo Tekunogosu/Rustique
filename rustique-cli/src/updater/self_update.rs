@@ -11,7 +11,7 @@ use rustique_core::information_utils::notice;
 #[cfg(unix)]
 use comfy_table::{Attribute, Color};
 
-use async_zip::tokio::read::fs::ZipFileReader;
+use rustique_core::utils::{find_zip_entry, open_zip};
 use futures::AsyncReadExt;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
@@ -79,21 +79,17 @@ impl RustiqueUpdater {
        
         info!("Extracting {}", &self.downloaded_path.display());
         
-        let zip = ZipFileReader::new(&self.downloaded_path).await.map_err(|e| RustiqueError::ZipError {
-            context: format!("Failed to load zip archive into ZipFileReader: {}", &self.downloaded_path.display()),
-            source: e
-        })?;
+        let mut zip = open_zip(&self.downloaded_path).await?;
         
         info!("Looking for binary in archive called: {}", &self.new_binary_name);
 
-        let entry_index = zip.file().entries().iter().position(|entry| {
-            let filename = entry.filename().as_str().unwrap_or("");
+        let entry_index = find_zip_entry(&zip, |filename| {
             info!("Current file in archive: {}", filename.magenta());
             filename == self.new_binary_name || filename.ends_with(&format!("/{}", &self.new_binary_name))
         }).ok_or_else(|| RustiqueError::SimpleError(format!("Failed to locate {} in zip", &self.new_binary_name)))?;
 
         // extract the binary
-        let mut entry_reader = zip.reader_with_entry(entry_index).await.map_err(|e| RustiqueError::ZipError {
+        let mut entry_reader = zip.file(entry_index).await.map_err(|e| RustiqueError::ZipError {
             context: format!("Failed to create entry_reader for {}", &self.new_binary_name),
             source: e
         })?;

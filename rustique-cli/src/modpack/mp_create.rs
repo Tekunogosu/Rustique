@@ -19,7 +19,7 @@ use rustique_core::consts::FILE_MODINFO_JSON;
 use rustique_core::rustique_errors::RustiqueError;
 use rustique_core::symlink_manager::SymlinkManager;
 use rustique_core::traits::ref_ext::PathRef;
-use rustique_core::utils::{extract_all_mods_metadata, find_mod_id};
+use rustique_core::utils::{extract_all_mods_metadata, find_mod_id, move_file};
 use rustique_core::version_management::parse_version;
 
 pub fn collect_mp_create_args(args: &MPCreateArgs) -> Result<ModInfo, RustiqueError> {
@@ -54,7 +54,6 @@ pub async fn mp_create(mod_dir: impl PathRef + Copy, mod_pack: &mut ModInfo, sav
     let mods_search_data = parse_search_file().await?.mods;
     
     let base_modpack_dir = Path::new(&modpack_dir);
-   
     // We DO want to ignore all the symlinks when creating a new modpack
     let all_mods = extract_all_mods_metadata(mod_dir, ignore_modpacks).await?;
     let mp_mods: HashMap<ModID, ModVersion> = all_mods.iter().filter_map(|(mod_filename, mod_info)| {
@@ -76,6 +75,7 @@ pub async fn mp_create(mod_dir: impl PathRef + Copy, mod_pack: &mut ModInfo, sav
         Some((mod_id, version.to_string()))
     }).collect();
 
+
     mod_pack.dependencies = mp_mods;
     
     let save_location = if let Some(save_path) = save_location {
@@ -83,7 +83,8 @@ pub async fn mp_create(mod_dir: impl PathRef + Copy, mod_pack: &mut ModInfo, sav
     } else {
         base_modpack_dir.join("mypacks")
     };
-    
+
+
     let mod_zip_save_path = mod_pack.build_modpack(save_location, mod_pack.mod_id.clone()).await?;
     
     // copy or move the mods into a new location
@@ -94,7 +95,6 @@ pub async fn mp_create(mod_dir: impl PathRef + Copy, mod_pack: &mut ModInfo, sav
     if !mod_install_dir.exists() {
         fs::create_dir_all(&mod_install_dir).await.map_err(|e| RustiqueError::SimpleError(e.to_string()))?;
     }
-    
     let mut mod_dir_entry = tokio::fs::read_dir(&mod_dir).await.map_err(|e| RustiqueError::SimpleError(e.to_string()))?;
     
     // copy or move all the mods into the new directory
@@ -109,15 +109,13 @@ pub async fn mp_create(mod_dir: impl PathRef + Copy, mod_pack: &mut ModInfo, sav
         // if the file is a symlink and ignore_modpacks = false, copy the file. 
         if (SymlinkManager::exists(entry.path()) && !ignore_modpacks) || copy_mods {
             info!("Copying {:?} from {} to {}", entry.file_name(), entry.path().display(), target.display());
-            tokio::fs::copy(entry.path(), target).await
+            tokio::fs::copy(entry.path(), &target).await
                 .map_err(|e| RustiqueError::SimpleError(format!("Failed to copy {}: {}",entry.path().display(), e)))?;
         } else {
-            info!("Moving {:?} from {} to {}", entry.file_name(), target.display(), entry.path().display());
-            tokio::fs::rename(entry.path(), target).await
-                .map_err(|e| RustiqueError::SimpleError(format!("Failed to move {}: {}", entry.path().display(), e)))?;
+            info!("Moving {:?} from {} to {}", entry.file_name(), entry.path().display(), target.display());
+            move_file(entry.path(), &target).await?;
         }
     }
-    
     // now update the config to place our new modpack into the disabled list
     let mut config = get_config().write().await;
     

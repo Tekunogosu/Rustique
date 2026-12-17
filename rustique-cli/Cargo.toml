@@ -1,6 +1,6 @@
 [package]
 name = "rustique-cli"
-version = "0.6.0"
+version = "0.6.2"
 edition = "2024"
 authors = ["tekunogosu", "Violet4"]
 
@@ -10,7 +10,7 @@ name = "rustique-cli"
 path = "src/main.rs"
 
 [dependencies]
-clap = {workspace = true}
+clap = {workspace = true, features = ["derive"] }
 serde = {workspace = true}
 serde_json = {workspace = true}
 serde_json5 = {workspace = true}
@@ -37,4 +37,6 @@ indexmap = {workspace = true}
 indicatif = {workspace = true}
 comfy-table = {workspace = true}
 rustique-core = {path = "../rustique-core" }
+
+[target.'cfg(windows)'.dependencies]
 is_elevated = {workspace = true}

@@ -2,7 +2,7 @@
 use crate::commands::sync::{get_sync_data};
 use owo_colors::OwoColorize;
 use comfy_table::{Attribute, Color};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{PathBuf};
 use std::time::Instant;
 use tracing::debug;
