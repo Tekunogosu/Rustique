@@ -210,6 +210,7 @@ async fn async_main() {
                     cmd_list(
                         &mod_dir,
                         args.updates,
+                        args.incompatible,
                         args.pinned,
                         false,
                         false,

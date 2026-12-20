@@ -4,9 +4,13 @@ use rustique_core::config::config_structs::ListColumn;
 
 #[derive(Args, Debug, Clone)]
 pub struct ListArgs {
-    /// List only mods that need updating
-    #[arg(short, long, default_value = "false")]
+    /// List only mods that have an update. With a pinned game or mod version, this is the newest release matching the pin, which can be lower than the installed version
+    #[arg(short, long, default_value = "false", conflicts_with = "incompatible")]
     pub updates: bool,
+
+    /// List only mods with no release matching the pinned game version or pinned mod version
+    #[arg(short, long, default_value = "false")]
+    pub incompatible: bool,
     
     /// List only mods that are version pinned
     #[arg(short, long, default_value = "false")]

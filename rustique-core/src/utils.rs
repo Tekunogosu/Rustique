@@ -327,10 +327,6 @@ pub fn is_base_game_dep(dep_id: &str) -> bool {
         || dep_id.eq_ignore_ascii_case("survival")
 }
 
-pub fn gather_dependencies(installed_mods: &HashMap<ModFileName, ModInfo>) -> Vec<Install> {
-    gather_missing_dependencies(installed_mods, &[], &BTreeMap::new())
-}
-
 pub fn gather_missing_dependencies<V: AsRef<[ModID]>>(
     installed_mods: &HashMap<ModFileName, ModInfo>,
     mods_requested: V,

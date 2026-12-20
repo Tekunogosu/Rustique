@@ -1,6 +1,6 @@
 
 use comfy_table::{Attribute, Color};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::default::Default;
 use std::path::PathBuf;
 use std::time::{Instant};
@@ -211,6 +211,7 @@ pub async fn sync<V: AsRef<[Package]>>(mod_dir: impl PathRef, quiet: bool, pin_v
                     // same as install, the reason is worth showing and not just logging
                     no_compatible_mods.push(format!("ModID: {mod_id} - AssetID: {mod_asset_id}\n{e}"));
                     info!("Unable to find compatible version for {mod_id}. {e}");
+                    record_no_compatible_version(&mut sync_data.rustique_sync, &mod_id, mod_asset_id);
                     continue
                 }
             }
@@ -225,6 +226,7 @@ pub async fn sync<V: AsRef<[Package]>>(mod_dir: impl PathRef, quiet: bool, pin_v
         if mod_version.is_empty() {
             no_compatible_mods.push(format!("ModID: {mod_id} - AssetID: {mod_asset_id}"));
             info!("No usable version found for {mod_id}, skipping");
+            record_no_compatible_version(&mut sync_data.rustique_sync, &mod_id, mod_asset_id);
             continue
         }
 
@@ -266,6 +268,16 @@ pub async fn sync<V: AsRef<[Package]>>(mod_dir: impl PathRef, quiet: bool, pin_v
     Ok(sync_data)
 }
 
+
+/// The mod site knows this mod but no release fits the pins. Keeping the asset id with an empty
+/// version is what lets `ModSyncInfo::update_status` report it as incompatible rather than missing.
+fn record_no_compatible_version(sync: &mut BTreeMap<ModID, ModSyncInfo>, mod_id: &str, asset_id: i64) {
+    if let Some(sync_info) = sync.get_mut(mod_id) {
+        sync_info.asset_id = asset_id;
+        sync_info.latest_known_version.clear();
+        sync_info.latest_download_url.clear();
+    }
+}
 
 pub async fn daily_file_syncs(force: bool) -> Result<ModsSearchFile, RustiqueError> {
 

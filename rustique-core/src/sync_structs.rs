@@ -77,6 +77,39 @@ pub struct ModSyncInfo {
     pub is_symlink: bool
 }
 
+/// Where an installed mod stands against the version sync resolved for it, which already honours
+/// the pinned game version and any pinned mod version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateStatus {
+    /// The resolved version is the one installed.
+    UpToDate,
+    /// The resolved version differs from the installed one. Under a pin this can be a lower
+    /// version than the installed one, the newest release that satisfies the pin.
+    UpdateAvailable,
+    /// The mod is on the mod site but no release satisfies the pinned constraints.
+    NoCompatibleVersion,
+    /// The mod site returned nothing for this mod id.
+    NotFound,
+}
+
+impl ModSyncInfo {
+    /// Sync leaves `latest_known_version` empty whenever it resolves no version. It records the
+    /// asset id only for mods the mod site returned, so a zero asset id separates a mod the site
+    /// does not know from one whose releases all fail the pinned constraints.
+    pub fn update_status(&self) -> UpdateStatus {
+        if self.latest_known_version.is_empty() {
+            if self.asset_id == 0 {
+                UpdateStatus::NotFound
+            } else {
+                UpdateStatus::NoCompatibleVersion
+            }
+        } else if self.latest_known_version == self.installed_version {
+            UpdateStatus::UpToDate
+        } else {
+            UpdateStatus::UpdateAvailable
+        }
+    }
+}
 
 #[derive(Deserialize, Serialize, Debug, Clone, Default)]
 pub struct GameVersionSync {
@@ -87,5 +120,44 @@ pub struct GameVersionSync {
 impl GameVersionSync {
     pub fn new() -> GameVersionSync {
         Self::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(installed: &str, latest: &str, asset_id: i64) -> ModSyncInfo {
+        ModSyncInfo {
+            installed_version: installed.into(),
+            latest_known_version: latest.into(),
+            asset_id,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn same_version_is_up_to_date() {
+        assert_eq!(info("1.2.0", "1.2.0", 7).update_status(), UpdateStatus::UpToDate);
+    }
+
+    #[test]
+    fn newer_resolved_version_is_an_update() {
+        assert_eq!(info("1.2.0", "1.3.0", 7).update_status(), UpdateStatus::UpdateAvailable);
+    }
+
+    #[test]
+    fn lower_resolved_version_under_a_pin_is_an_update() {
+        assert_eq!(info("1.3.0", "1.2.0", 7).update_status(), UpdateStatus::UpdateAvailable);
+    }
+
+    #[test]
+    fn empty_version_with_asset_id_is_incompatible() {
+        assert_eq!(info("1.2.0", "", 7).update_status(), UpdateStatus::NoCompatibleVersion);
+    }
+
+    #[test]
+    fn empty_version_without_asset_id_is_not_found() {
+        assert_eq!(info("1.2.0", "", 0).update_status(), UpdateStatus::NotFound);
     }
 }

@@ -150,7 +150,7 @@ pub async fn parse_modpack_commands(commands: &ModpackCommands, mod_dir: impl Pa
             // cmd_list takes its own read guard, don't hold one across it
             let modpack_dir = with_config(|c| c.modpacks.modpack_dir.clone()).await;
             let packs_path = Path::new(&modpack_dir).join("packs");
-            match cmd_list(&packs_path, args.updates, false, true, false, args.export_args.columns.clone(), args.export_args.export_as.clone(), args.export_args.file_path.clone()).await {
+            match cmd_list(&packs_path, args.updates, args.incompatible, false, true, false, args.export_args.columns.clone(), args.export_args.export_as.clone(), args.export_args.file_path.clone()).await {
                 Ok(()) => {}
                 Err(e) => {
                     
@@ -189,7 +189,7 @@ pub async fn parse_modpack_commands(commands: &ModpackCommands, mod_dir: impl Pa
                     let modpack_dir = with_config(|c| c.modpacks.modpack_dir.clone()).await;
                     let packs_path = Path::new(&modpack_dir).join("mypacks");
 
-                    match cmd_list(&packs_path,false, false, true, true, largs.output_commands.columns.clone(), largs.output_commands.export_as.clone(), largs.output_commands.file_path.clone()).await {
+                    match cmd_list(&packs_path, false, false, false, true, true, largs.output_commands.columns.clone(), largs.output_commands.export_as.clone(), largs.output_commands.file_path.clone()).await {
                         Ok(()) => {}
                         Err(e) => {
                             error!("{}", e.to_string().red().bold());
