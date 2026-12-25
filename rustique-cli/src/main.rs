@@ -212,6 +212,7 @@ async fn async_main() {
                         args.updates,
                         args.incompatible,
                         args.pinned,
+                        args.enabled_filter(),
                         false,
                         false,
                         args.export_args.columns.clone(),

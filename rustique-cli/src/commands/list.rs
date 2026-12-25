@@ -15,6 +15,7 @@ use std::time::Instant;
 use csv::Writer;
 use tracing::{debug, info};
 use crate::commands::arg_structs::list_args::ListExport;
+use rustique_core::client_settings::DisabledMods;
 use rustique_core::config::config_manager::get_config;
 use rustique_core::config::config_structs::{CellAttr, CellColor, ListColumn, TableSection};
 use rustique_core::information_utils::prep_cell;
@@ -77,6 +78,7 @@ pub async fn cmd_list(
     only_updated: bool,
     only_incompatible: bool,
     only_pinned: bool,
+    enabled_filter: Option<bool>,
     modpack_call: bool, 
     local_mp_call: bool, 
     columns: Vec<ListColumn>, 
@@ -165,6 +167,12 @@ pub async fn cmd_list(
         })
     };
     
+    // clientsettings.json is only read when a filter needs it
+    let enabled_filter = match enabled_filter {
+        Some(enabled) => Some((enabled, DisabledMods::load(mod_dir).await?)),
+        None => None,
+    };
+
     let installed_mods = extract_all_mods_metadata(mod_dir, false).await?;
     
     let mut sorted_mods: Vec<(ModFileName, ModInfo)> = installed_mods.clone().into_iter().collect();
@@ -230,6 +238,13 @@ pub async fn cmd_list(
 
             if only_pinned && pkg.is_none() {
                 return None
+            }
+
+            if let Some((enabled, disabled_mods)) = &enabled_filter {
+                let is_disabled = disabled_mods.contains(&mod_info.mod_id, mod_info.version.as_deref().unwrap_or_default());
+                if *enabled == is_disabled {
+                    return None
+                }
             }
             
             let cells: Vec<Cell> = list_columns.cells.iter().filter_map(|(column, properties)| {

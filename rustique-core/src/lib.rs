@@ -10,6 +10,7 @@ pub mod version_management;
 pub mod information_utils;
 pub mod symlink_manager;
 pub mod config;
+pub mod client_settings;
 pub mod sync_structs;
 pub mod rustique_options;
 

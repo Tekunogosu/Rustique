@@ -16,12 +16,27 @@ pub struct ListArgs {
     #[arg(short, long, default_value = "false")]
     pub pinned: bool,
 
+    /// (Does not work with modpack commands) List only mods that are enabled in the game's mod manager
+    #[arg(long, default_value = "false", conflicts_with = "disabled")]
+    pub enabled: bool,
+
+    /// (Does not work with modpack commands) List only mods that are disabled in the game's mod manager
+    #[arg(long, default_value = "false")]
+    pub disabled: bool,
+
     /// (Does not work with modpack commands) List all game versions for MAJOR.MINOR: Example, Rustique list --game-versions 1.20, which will show all valid versions for 1.20.x, --game-versions 1 will show all versions 1.x.x
     #[arg(short, long, value_name = "MAJOR.MINOR")]
     pub game_versions: Option<String>,
    
     #[clap(flatten)]
     pub export_args: ListOutputArgs
+}
+
+impl ListArgs {
+    /// `Some(true)` for --enabled, `Some(false)` for --disabled, `None` to list both
+    pub fn enabled_filter(&self) -> Option<bool> {
+        (self.enabled || self.disabled).then_some(self.enabled)
+    }
 }
 
 #[derive(ValueEnum, Clone, Debug)]
